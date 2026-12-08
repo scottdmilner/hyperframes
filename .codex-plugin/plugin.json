@@ -36,7 +36,8 @@
     "./skills/style-sampling",
     "./skills/figma",
     "./skills/slideshow",
-    "./skills/remotion-to-hyperframes"
+    "./skills/remotion-to-hyperframes",
+    "./skills/import-timeline"
   ],
   "interface": {
     "displayName": "HyperFrames by HeyGen",
