@@ -7,6 +7,8 @@
  *   is a compile error here until it is listed, then a validation failure until the schema declares it;
  * - a table of valid and invalid files, each judged by BOTH, which must agree;
  * - the rules a JSON Schema cannot state, pinned as the places where they differ on purpose;
+ * - every full example in the docs;
+ * - the docs mirror, which `sync-schemas` also checks in CI.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -16,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseTimelineImport,
   TIMELINE_IMPORT_SCHEMA,
+  TIMELINE_IMPORT_SCHEMA_URL,
   type ImportClip,
   type ImportSequence,
   type ImportTimeline,
@@ -24,6 +27,8 @@ import {
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const SCHEMA_PATH = resolve(REPO_ROOT, "packages/core/schemas/timeline-import.json");
+const DOCS_COPY = resolve(REPO_ROOT, "docs/schema/timeline-import.json");
+const DOCS_PAGE = resolve(REPO_ROOT, "docs/reference/timeline-import.mdx");
 
 const schema: Record<string, unknown> = JSON.parse(readFileSync(SCHEMA_PATH, "utf-8"));
 const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
@@ -100,6 +105,24 @@ const bySchema = (value: unknown) => validate(value);
 const byParser = (value: unknown) => parseTimelineImport(value).ok;
 
 describe("timeline-import schema", () => {
+  it("is published at the one URL the code, the docs and the schema itself all name", () => {
+    expect(schema.$id).toBe(TIMELINE_IMPORT_SCHEMA_URL);
+    expect(EVERY_TIMELINE_FIELD.$schema).toBe(TIMELINE_IMPORT_SCHEMA_URL);
+    const page = readFileSync(DOCS_PAGE, "utf-8");
+    expect(page).toContain(TIMELINE_IMPORT_SCHEMA_URL);
+    for (const file of [
+      "docs/packages/cli.mdx",
+      "skills/import-timeline/SKILL.md",
+      "skills/import-timeline/scripts/otio_flatten.py",
+    ]) {
+      const text = readFileSync(resolve(REPO_ROOT, file), "utf-8");
+      expect(text, file).toMatch(/timeline-import(\.json|#schema|\.mdx)/);
+    }
+    expect(
+      readFileSync(resolve(REPO_ROOT, "skills/import-timeline/scripts/otio_flatten.py"), "utf-8"),
+    ).toContain(TIMELINE_IMPORT_SCHEMA_URL);
+  });
+
   it("is a valid draft 2020-12 schema with the id the docs serve it at", () => {
     expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(schema.$id).toBe("https://hyperframes.heygen.com/schema/timeline-import.json");
@@ -124,6 +147,10 @@ describe("timeline-import schema", () => {
     expect(declared(defs.clip!)).toEqual(Object.keys(EVERY_CLIP_FIELD).sort());
     expect(declared(defs.sequence!)).toEqual(Object.keys(EVERY_SEQUENCE_FIELD).sort());
     expect(declared(defs.transition!)).toEqual(Object.keys(EVERY_TRANSITION_FIELD).sort());
+  });
+
+  it("has the same text published in docs, where Mintlify serves it", () => {
+    expect(readFileSync(DOCS_COPY, "utf-8")).toBe(readFileSync(SCHEMA_PATH, "utf-8"));
   });
 
   // Proves the checks above can fail, rather than passing because ajv was handed something it
@@ -281,5 +308,111 @@ describe("the schema and the parser agree", () => {
       expect(text).toContain("`start + duration`");
       expect(text).toContain("1 to 240");
     });
+  });
+});
+
+describe("the examples in the docs", () => {
+  const page = readFileSync(DOCS_PAGE, "utf-8");
+  const blocks = [...page.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
+  const files = blocks.filter((block) => block.includes(TIMELINE_IMPORT_SCHEMA));
+
+  it("includes at least one complete example", () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
+
+  it("points the main example at the schema, as the flattener's output does", () => {
+    expect(JSON.parse(files[0] ?? "{}").$schema).toBe(TIMELINE_IMPORT_SCHEMA_URL);
+  });
+
+  it.each(files.map((block, i) => [i, block] as const))(
+    "complete example %i is valid",
+    (_i, block) => {
+      const value: unknown = JSON.parse(block);
+      expect(bySchema(value), JSON.stringify(validate.errors)).toBe(true);
+      expect(byParser(value)).toBe(true);
+    },
+  );
+
+  it("shows an image sequence clip the sequence rules accept", () => {
+    const clip = blocks
+      .map((block) => block.trim())
+      .find((block) => block.startsWith("{") && block.includes('"sequence"'));
+    expect(clip).toBeDefined();
+    const file = { ...minimal, clips: [JSON.parse(clip ?? "{}")] };
+    expect(bySchema(file), JSON.stringify(validate.errors)).toBe(true);
+    expect(byParser(file)).toBe(true);
+    const sequence = file.clips[0]?.sequence as { images: string[] } | undefined;
+    expect(sequence?.images.length).toBeGreaterThan(1);
+  });
+
+  it("shows a transitions fragment the transition rules accept", () => {
+    const fragment = blocks.find((block) => block.trim().startsWith('"transitions"'));
+    expect(fragment).toBeDefined();
+    const { transitions } = JSON.parse(`{${fragment}}`) as { transitions: unknown[] };
+    const file = {
+      ...minimal,
+      clips: [
+        { id: "c1-intro", kind: "video", start: 0, duration: 2, src: "a.mp4" },
+        { id: "c2-demo", kind: "video", start: 2, duration: 2, src: "b.mp4" },
+      ],
+      transitions,
+    };
+    expect(bySchema(file), JSON.stringify(validate.errors)).toBe(true);
+    expect(byParser(file)).toBe(true);
+  });
+});
+
+/**
+ * The file is the boundary: everything that reads OpenTimelineIO sits on the converter's side of it
+ * (`skills/import-timeline`), and nothing on this side may describe the file in OTIO's terms. If it
+ * did, a converter for any other tool would have to learn OTIO to write the file.
+ */
+describe("the format knows nothing of OpenTimelineIO", () => {
+  const NAMES = /otio|opentimelineio/i;
+  const mentions = (file: string) =>
+    readFileSync(resolve(REPO_ROOT, file), "utf-8")
+      .split("\n")
+      .map((text, i) => ({ line: i + 1, text }))
+      .filter(({ text }) => NAMES.test(text));
+
+  it.each([
+    "packages/core/schemas/timeline-import.json",
+    "docs/schema/timeline-import.json",
+    "packages/core/src/timelineImport/schema.ts",
+    "packages/core/src/timelineImport/emit.ts",
+    "packages/core/src/timelineImport/transitions.ts",
+    "packages/core/src/timelineImport/index.ts",
+    "packages/cli/src/commands/initTimeline.ts",
+    "packages/cli/src/commands/initTimelineSequence.ts",
+    "packages/cli/src/commands/initTimeline.test.ts",
+    "packages/cli/src/commands/initTimelineSequence.test.ts",
+    "packages/cli/src/commands/initTimelineSequence.encode.test.ts",
+    "packages/cli/src/commands/initTimelineOrigin.ts",
+    "packages/cli/src/commands/initTimelineOrigin.test.ts",
+    "packages/core/src/timelineImport/mediaOffset.ts",
+    "packages/core/src/timelineImport/mediaOffset.test.ts",
+    "packages/core/src/timelineImport/timelineImport.test.ts",
+    "packages/core/src/timelineImport/transitions.test.ts",
+  ])("%s does not mention it", (file) => {
+    expect(mentions(file)).toEqual([]);
+  });
+
+  it("is named on the reference page only where it points to the converter's guide", () => {
+    const found = mentions("docs/reference/timeline-import.mdx");
+    expect(found.length).toBeGreaterThan(0); // the pointer exists
+    expect(found.every(({ line }) => line <= 16)).toBe(true); // and sits in the introduction
+    expect(readFileSync(DOCS_PAGE, "utf-8").split("\n").slice(0, 16).join("\n")).toContain(
+      "/guides/import-from-otio",
+    );
+  });
+
+  it("keeps the OTIO file-naming rules out of the format, and in the converter", () => {
+    const converter = readFileSync(
+      resolve(REPO_ROOT, "skills/import-timeline/scripts/otio_flatten.py"),
+      "utf-8",
+    );
+    expect(converter).toContain("target_url_for_image_number"); // the library names the files
+    const sequence = (schema.$defs as Record<string, { properties: object }>).sequence;
+    expect(Object.keys(sequence?.properties ?? {}).sort()).toEqual(["images", "rate"]);
   });
 });
