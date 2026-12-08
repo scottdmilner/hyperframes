@@ -18,7 +18,8 @@ export const CORE_SKILLS = {
   // +64 B for the lane pointer to format.md.
   // +256 B for the memory line: a preference the person states once holds on every project.
   // +224 B for the work loop's `doctor` step: a missing FFmpeg surfaces before design, not at render.
-  hyperframes: 8256,
+  // +64 B for the `/import-timeline` routing mention.
+  hyperframes: 8320,
   // +256 B for the `_meta.updateNotice` line: the agent relays it, the person updates.
   // +256 B for the unattended pointer: a script or CI job with no TTY pins the release.
   // +64 B for the rating line naming the person's no to usage notes.
@@ -29,6 +30,7 @@ export const CORE_SKILLS = {
   figma: 7584,
   slideshow: 5536,
   "remotion-to-hyperframes": 5536,
+  "import-timeline": 5536,
   "reverse-any-video": 5536,
   "style-sampling": 5536,
 };
